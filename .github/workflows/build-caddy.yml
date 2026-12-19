@@ -418,7 +418,7 @@ jobs:
             dist/build-info.json \
             dist/checksums.txt \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Caddy $CADDY_VERSION 发布版" \
+            --title "Caddy $CADDY_VERSION" \
             --notes "Caddy 核心版本：$CADDY_VERSION
           Cloudflare 插件版本：$CLOUDFLARE_VERSION
           caddy-l4 插件版本：$L4_VERSION
