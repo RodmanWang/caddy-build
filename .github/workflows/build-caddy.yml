@@ -448,9 +448,9 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # ------------------------------------------
-      # 9. 清理旧 Release（保留既定清理策略）
+      # 9. 清理旧 Release 和孤立构建标签
       # ------------------------------------------
-      - name: 清理过期 Release
+      - name: 清理过期 Release 和孤立标签
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -458,60 +458,67 @@ jobs:
           set -Eeuo pipefail
 
           CUTOFF="$(date -u -d '7 days ago' +%s)"
+          RELEASE_COUNT=0
 
-          # 找到最新的 Caddy 发布版本
-          LATEST_TAG="$(
-            gh release list \
-              --repo "$GITHUB_REPOSITORY" \
-              --limit 1000 \
-              --json tagName,publishedAt \
-              --jq '[
-                .[] |
-                select(.tagName | startswith("caddy-build-"))
-              ] | sort_by(.publishedAt) | last | .tagName // empty'
-          )"
-
-          echo "最新的 Caddy 发布版本：$LATEST_TAG"
-
-          echo "正在清理发布超过 7 天的旧版本……"
-          echo "清理时间界限：$(date -u -d "@$CUTOFF" '+%Y-%m-%d %H:%M:%S UTC')"
+          echo "保留最新 2 个 Caddy Release；其余仅在发布超过 7 天后删除。"
 
           while IFS=$'\t' read -r TAG PUBLISHED_AT; do
-
             [[ -n "$TAG" && -n "$PUBLISHED_AT" ]] || continue
+            RELEASE_COUNT=$((RELEASE_COUNT + 1))
 
-            # 永远保留最新版本
-            if [[ "$TAG" == "$LATEST_TAG" ]]; then
-              echo "保留最新发布版本：$TAG"
+            if (( RELEASE_COUNT <= 2 )); then
+              echo "永久保留第 $RELEASE_COUNT 个最新 Release：$TAG"
               continue
             fi
 
             PUBLISHED_TS="$(date -u -d "$PUBLISHED_AT" +%s)"
-
             if (( PUBLISHED_TS < CUTOFF )); then
-
-              echo "正在删除过期发布版本：$TAG（发布时间：$PUBLISHED_AT）"
-
+              echo "删除过期 Release 及其 tag：$TAG（发布时间：$PUBLISHED_AT）"
               gh release delete "$TAG" \
                 --repo "$GITHUB_REPOSITORY" \
                 --yes \
                 --cleanup-tag
-
             else
-              echo "保留发布版本：$TAG（发布时间：$PUBLISHED_AT）"
+              echo "保留未满 7 天的 Release：$TAG（发布时间：$PUBLISHED_AT）"
             fi
-
           done < <(
             gh release list \
               --repo "$GITHUB_REPOSITORY" \
               --limit 1000 \
               --json tagName,publishedAt \
-              --jq '.[] |
-                select(.tagName | startswith("caddy-build-")) |
+              --jq '[
+                .[] | select(.tagName | startswith("caddy-build-"))
+              ] | sort_by(.publishedAt) | reverse | .[] |
                 [.tagName, .publishedAt] | @tsv'
           )
 
-          echo "旧版 Release 清理完成。"
+          echo "Release 清理完成，正在检查孤立构建标签……"
+
+          # 重新获取当前仍存在的 Release 标签，避免误删有效 Release 的 tag。
+          RELEASE_TAGS="$(
+            gh release list \
+              --repo "$GITHUB_REPOSITORY" \
+              --limit 1000 \
+              --json tagName \
+              --jq '[.[].tagName]'
+          )"
+
+          gh api --paginate \
+            "repos/$GITHUB_REPOSITORY/tags?per_page=100" \
+            --jq '.[].name' |
+          while IFS= read -r TAG; do
+            [[ "$TAG" == caddy-build-* ]] || continue
+
+            if ! jq -e --arg tag "$TAG" 'index($tag) != null' <<< "$RELEASE_TAGS" >/dev/null; then
+              echo "删除没有对应 Release 的孤立标签：$TAG"
+              gh api --method DELETE \
+                "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG"
+            else
+              echo "保留有效 Release 标签：$TAG"
+            fi
+          done
+
+          echo "Release 和孤立标签清理完成。"
 
       # ------------------------------------------
       # 10. 先删除取消/失败的运行记录，再按保留期限清理
