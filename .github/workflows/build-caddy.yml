@@ -54,7 +54,28 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       # ------------------------------------------
-      # 4. 检测最新版本
+      # 4. 记录实际构建工具版本
+      # ------------------------------------------
+      - name: 获取构建工具版本
+        id: toolchain
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          GO_VERSION="$(go env GOVERSION)"
+          XCADDY_VERSION="$(go version -m "$(command -v xcaddy)" | awk '$1 == "mod" && $2 == "github.com/caddyserver/xcaddy" { print $3; exit }')"
+
+          [[ -n "$GO_VERSION" ]]
+          [[ -n "$XCADDY_VERSION" ]]
+
+          echo "go=$GO_VERSION" >> "$GITHUB_OUTPUT"
+          echo "xcaddy=$XCADDY_VERSION" >> "$GITHUB_OUTPUT"
+
+          echo "Go 工具链：$GO_VERSION"
+          echo "xcaddy：$XCADDY_VERSION"
+
+      # ------------------------------------------
+      # 5. 检测最新版本
       # ------------------------------------------
       - name: 获取最新依赖版本
         id: versions
@@ -88,19 +109,46 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # ------------------------------------------
-      # 5. 检查是否有更新
+      # 6. 检查依赖及构建环境指纹是否变化
       # ------------------------------------------
       
-      - name: 检查上游依赖版本更新
+      - name: 检查依赖及构建环境更新
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           CADDY_VERSION: ${{ steps.versions.outputs.caddy }}
           CLOUDFLARE_VERSION: ${{ steps.versions.outputs.cloudflare }}
           L4_VERSION: ${{ steps.versions.outputs.l4 }}
+          GO_VERSION: ${{ steps.toolchain.outputs.go }}
+          XCADDY_VERSION: ${{ steps.toolchain.outputs.xcaddy }}
         shell: bash
         run: |
           set -Eeuo pipefail
+
+          FINGERPRINT="$(jq -cnS \
+            --arg caddy "$CADDY_VERSION" \
+            --arg cloudflare "$CLOUDFLARE_VERSION" \
+            --arg l4 "$L4_VERSION" \
+            --arg go "$GO_VERSION" \
+            --arg xcaddy "$XCADDY_VERSION" \
+            '{
+              caddy: $caddy,
+              cloudflare: $cloudflare,
+              l4: $l4,
+              go: $go,
+              xcaddy: $xcaddy,
+              build: {
+                goos: "linux",
+                goarch: ["amd64", "arm64"],
+                cgo_enabled: "0",
+                xcaddy_args: [
+                  "--with github.com/caddy-dns/cloudflare@$cloudflare",
+                  "--with github.com/mholt/caddy-l4@$l4"
+                ]
+              }
+            }' | sha256sum | awk '{print $1}')"
+
+          echo "fingerprint=$FINGERPRINT" >> "$GITHUB_OUTPUT"
 
           echo "正在检查上一次 Caddy 发布记录……"
 
@@ -137,12 +185,15 @@ jobs:
             OLD_CADDY="$(jq -r '.caddy // empty' "$OLD_INFO")"
             OLD_CF="$(jq -r '.cloudflare // empty' "$OLD_INFO")"
             OLD_L4="$(jq -r '.l4 // empty' "$OLD_INFO")"
+            OLD_FINGERPRINT="$(jq -r '.fingerprint // empty' "$OLD_INFO")"
 
             echo "=========================================="
             echo "上一次构建使用的版本："
             echo "Caddy 核心：  $OLD_CADDY"
             echo "Cloudflare：  $OLD_CF"
             echo "caddy-l4：    $OLD_L4"
+            echo "Go 工具链：   $(jq -r '.go // "旧记录未记录"' "$OLD_INFO")"
+            echo "xcaddy：      $(jq -r '.xcaddy // "旧记录未记录"' "$OLD_INFO")"
             echo "=========================================="
 
             echo "本次检测到的版本："
@@ -166,8 +217,16 @@ jobs:
               NEEDS_BUILD=true
             fi
 
+            if [[ "$OLD_FINGERPRINT" != "$FINGERPRINT" ]]; then
+              echo "检测到构建环境或构建参数指纹变化。"
+              NEEDS_BUILD=true
+            fi
+
           fi
 
+          echo "本次 Go 工具链：$GO_VERSION"
+          echo "本次 xcaddy：$XCADDY_VERSION"
+          echo "本次构建指纹：$FINGERPRINT"
           echo "=========================================="
 
           if [[ "$NEEDS_BUILD" == "true" ]]; then
@@ -187,7 +246,7 @@ jobs:
           fi
 
       # ------------------------------------------
-      # 6. 编译并验证 AMD64 / ARM64
+      # 7. 编译并验证 AMD64 / ARM64
       # ------------------------------------------
       - name: 构建并验证二进制文件
         if: steps.check.outputs.needs_build == 'true'
@@ -195,6 +254,9 @@ jobs:
           CADDY_VERSION: ${{ steps.versions.outputs.caddy }}
           CLOUDFLARE_VERSION: ${{ steps.versions.outputs.cloudflare }}
           L4_VERSION: ${{ steps.versions.outputs.l4 }}
+          GO_VERSION: ${{ steps.toolchain.outputs.go }}
+          XCADDY_VERSION: ${{ steps.toolchain.outputs.xcaddy }}
+          BUILD_FINGERPRINT: ${{ steps.check.outputs.fingerprint }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -305,10 +367,16 @@ jobs:
             --arg caddy "$CADDY_VERSION" \
             --arg cloudflare "$CLOUDFLARE_VERSION" \
             --arg l4 "$L4_VERSION" \
+            --arg go "$GO_VERSION" \
+            --arg xcaddy "$XCADDY_VERSION" \
+            --arg fingerprint "$BUILD_FINGERPRINT" \
             '{
               caddy: $caddy,
               cloudflare: $cloudflare,
-              l4: $l4
+              l4: $l4,
+              go: $go,
+              xcaddy: $xcaddy,
+              fingerprint: $fingerprint
             }' > dist/build-info.json
 
           # --------------------------------------
@@ -329,7 +397,7 @@ jobs:
           cat checksums.txt
 
       # ------------------------------------------
-      # 7. 发布 GitHub Release
+      # 8. 发布 GitHub Release
       # ------------------------------------------
       - name: 发布 GitHub Release
         if: steps.check.outputs.needs_build == 'true'
@@ -380,7 +448,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       # ------------------------------------------
-      # 8. 清理旧 Release
+      # 9. 清理旧 Release（保留既定清理策略）
       # ------------------------------------------
       - name: 清理过期 Release
         env:
@@ -446,7 +514,7 @@ jobs:
           echo "旧版 Release 清理完成。"
 
       # ------------------------------------------
-      # 9. 先删除取消/失败的运行记录，再按保留期限清理
+      # 10. 先删除取消/失败的运行记录，再按保留期限清理
       # ------------------------------------------
       - name: 删除已取消或失败的 GitHub Actions 运行记录
         env:
