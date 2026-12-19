@@ -63,16 +63,16 @@ jobs:
           set -Eeuo pipefail
 
           GO_VERSION="$(go env GOVERSION)"
-          XCAD​​DY_VERSION="$(go version -m "$(command -v xcaddy)" | awk '$1 == "mod" && $2 == "github.com/caddyserver/xcaddy" { print $3; exit }')"
+          XCADDY_VERSION="$(go version -m "$(command -v xcaddy)" | awk '$1 == "mod" && $2 == "github.com/caddyserver/xcaddy" { print $3; exit }')"
 
           [[ -n "$GO_VERSION" ]]
-          [[ -n "$XCAD​​DY_VERSION" ]]
+          [[ -n "$XCADDY_VERSION" ]]
 
           echo "go=$GO_VERSION" >> "$GITHUB_OUTPUT"
-          echo "xcaddy=$XCAD​​DY_VERSION" >> "$GITHUB_OUTPUT"
+          echo "xcaddy=$XCADDY_VERSION" >> "$GITHUB_OUTPUT"
 
           echo "Go 工具链：$GO_VERSION"
-          echo "xcaddy：$XCAD​​DY_VERSION"
+          echo "xcaddy：$XCADDY_VERSION"
 
       # ------------------------------------------
       # 5. 检测最新版本
@@ -120,7 +120,7 @@ jobs:
           CLOUDFLARE_VERSION: ${{ steps.versions.outputs.cloudflare }}
           L4_VERSION: ${{ steps.versions.outputs.l4 }}
           GO_VERSION: ${{ steps.toolchain.outputs.go }}
-          XCAD​​DY_VERSION: ${{ steps.toolchain.outputs.xcaddy }}
+          XCADDY_VERSION: ${{ steps.toolchain.outputs.xcaddy }}
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -130,7 +130,7 @@ jobs:
             --arg cloudflare "$CLOUDFLARE_VERSION" \
             --arg l4 "$L4_VERSION" \
             --arg go "$GO_VERSION" \
-            --arg xcaddy "$XCAD​​DY_VERSION" \
+            --arg xcaddy "$XCADDY_VERSION" \
             '{
               caddy: $caddy,
               cloudflare: $cloudflare,
@@ -225,7 +225,7 @@ jobs:
           fi
 
           echo "本次 Go 工具链：$GO_VERSION"
-          echo "本次 xcaddy：$XCAD​​DY_VERSION"
+          echo "本次 xcaddy：$XCADDY_VERSION"
           echo "本次构建指纹：$FINGERPRINT"
           echo "=========================================="
 
@@ -255,7 +255,7 @@ jobs:
           CLOUDFLARE_VERSION: ${{ steps.versions.outputs.cloudflare }}
           L4_VERSION: ${{ steps.versions.outputs.l4 }}
           GO_VERSION: ${{ steps.toolchain.outputs.go }}
-          XCAD​​DY_VERSION: ${{ steps.toolchain.outputs.xcaddy }}
+          XCADDY_VERSION: ${{ steps.toolchain.outputs.xcaddy }}
           BUILD_FINGERPRINT: ${{ steps.check.outputs.fingerprint }}
         shell: bash
         run: |
@@ -368,7 +368,7 @@ jobs:
             --arg cloudflare "$CLOUDFLARE_VERSION" \
             --arg l4 "$L4_VERSION" \
             --arg go "$GO_VERSION" \
-            --arg xcaddy "$XCAD​​DY_VERSION" \
+            --arg xcaddy "$XCADDY_VERSION" \
             --arg fingerprint "$BUILD_FINGERPRINT" \
             '{
               caddy: $caddy,
